@@ -5,6 +5,72 @@ import type { CategoriesService } from '../../categories/categories.service';
 import type { UsersService } from '../../users/users.service';
 import { CsvImportEngine } from './csv-import.engine';
 
+const DEFAULT_FIELD_MAPPINGS = {
+  account: 'Account',
+  date: 'Date',
+  amount: 'Amount',
+  description: 'Description',
+  notes: '',
+  category: '',
+};
+
+const DEFAULT_ACCOUNT_MAPPINGS = {
+  Everyday: { id: 'account-1', name: 'Everyday', shouldCreate: false },
+};
+
+function createCsvRows(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    Account: 'Everyday',
+    Date: '2024-01-01',
+    Amount: String(index + 1),
+    Description: `Transaction ${index + 1}`,
+  }));
+}
+
+function createBatchHarness(
+  save: ReturnType<typeof vi.fn>,
+  events?: string[],
+  trackRelease = false,
+) {
+  const push = (event: string) => {
+    events?.push(event);
+  };
+  const queryRunner = {
+    connect: vi.fn(),
+    startTransaction: vi.fn(),
+    commitTransaction: vi.fn().mockImplementation(() => {
+      push('commit');
+    }),
+    rollbackTransaction: vi.fn().mockImplementation(() => {
+      push('rollback');
+    }),
+    release: vi.fn().mockImplementation(() => {
+      if (trackRelease) push('release');
+    }),
+    manager: { getRepository: vi.fn().mockReturnValue({ save }) },
+  };
+  const findOneById = vi.fn().mockResolvedValue({ currency: 'EUR' });
+  const engine = new CsvImportEngine(
+    {
+      createQueryRunner: vi.fn().mockReturnValue(queryRunner),
+    } as unknown as DataSource,
+    {
+      findOneById,
+      getUserAccount: vi.fn().mockResolvedValue({ id: 'account-1' }),
+    } as unknown as AccountsService,
+    {} as CategoriesService,
+    {
+      findUserData: vi.fn().mockResolvedValue(null),
+    } as unknown as UsersService,
+  );
+  const onProgress = vi.fn().mockImplementation(async (percent: number) => {
+    await Promise.resolve();
+    push(`progress:${percent}`);
+  });
+
+  return { engine, queryRunner, findOneById, onProgress };
+}
+
 describe('CsvImportEngine', () => {
   it('stops creating accounts after a mapping fails', async () => {
     const create = vi
@@ -83,55 +149,18 @@ describe('CsvImportEngine', () => {
       events.push(`save:${entities.length}`);
       return entities;
     });
-    const queryRunner = {
-      connect: vi.fn(),
-      startTransaction: vi.fn(),
-      commitTransaction: vi.fn().mockImplementation(() => {
-        events.push('commit');
-      }),
-      rollbackTransaction: vi.fn(),
-      release: vi.fn(),
-      manager: { getRepository: vi.fn().mockReturnValue({ save }) },
-    };
-    const findOneById = vi.fn().mockResolvedValue({ currency: 'EUR' });
-    const engine = new CsvImportEngine(
-      {
-        createQueryRunner: vi.fn().mockReturnValue(queryRunner),
-      } as unknown as DataSource,
-      {
-        findOneById,
-        getUserAccount: vi.fn().mockResolvedValue({ id: 'account-1' }),
-      } as unknown as AccountsService,
-      {} as CategoriesService,
-      {
-        findUserData: vi.fn().mockResolvedValue(null),
-      } as unknown as UsersService,
+    const { engine, queryRunner, findOneById, onProgress } = createBatchHarness(
+      save,
+      events,
     );
-    const onProgress = vi.fn().mockImplementation(async (percent: number) => {
-      events.push(`progress:${percent}`);
-    });
 
     const result = await engine.execute(
       'user-1',
       {
         format: 'csv',
-        csvData: Array.from({ length: 151 }, (_, index) => ({
-          Account: 'Everyday',
-          Date: '2024-01-01',
-          Amount: String(index + 1),
-          Description: `Transaction ${index + 1}`,
-        })),
-        fieldMappings: {
-          account: 'Account',
-          date: 'Date',
-          amount: 'Amount',
-          description: 'Description',
-          notes: '',
-          category: '',
-        },
-        accountMappings: {
-          Everyday: { id: 'account-1', name: 'Everyday', shouldCreate: false },
-        },
+        csvData: createCsvRows(151),
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
+        accountMappings: DEFAULT_ACCOUNT_MAPPINGS,
         categoryMappings: {},
       },
       onProgress,
@@ -166,14 +195,7 @@ describe('CsvImportEngine', () => {
       engine.execute('user-1', {
         format: 'csv',
         csvData: [],
-        fieldMappings: {
-          account: 'Account',
-          date: 'Date',
-          amount: 'Amount',
-          description: 'Description',
-          notes: '',
-          category: '',
-        },
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
         accountMappings: {
           Foreign: { id: 'account-2', name: 'Foreign', shouldCreate: false },
         },
@@ -204,17 +226,8 @@ describe('CsvImportEngine', () => {
       {
         format: 'csv',
         csvData: [],
-        fieldMappings: {
-          account: 'Account',
-          date: 'Date',
-          amount: 'Amount',
-          description: 'Description',
-          notes: '',
-          category: '',
-        },
-        accountMappings: {
-          Everyday: { id: 'account-1', name: 'Everyday', shouldCreate: false },
-        },
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
+        accountMappings: DEFAULT_ACCOUNT_MAPPINGS,
         categoryMappings: {},
       },
       onProgress,
@@ -231,54 +244,18 @@ describe('CsvImportEngine', () => {
       events.push(`save:${entities.length}`);
       return entities;
     });
-    const queryRunner = {
-      connect: vi.fn(),
-      startTransaction: vi.fn(),
-      commitTransaction: vi.fn().mockImplementation(() => {
-        events.push('commit');
-      }),
-      rollbackTransaction: vi.fn(),
-      release: vi.fn(),
-      manager: { getRepository: vi.fn().mockReturnValue({ save }) },
-    };
-    const engine = new CsvImportEngine(
-      {
-        createQueryRunner: vi.fn().mockReturnValue(queryRunner),
-      } as unknown as DataSource,
-      {
-        findOneById: vi.fn().mockResolvedValue({ currency: 'EUR' }),
-        getUserAccount: vi.fn().mockResolvedValue({ id: 'account-1' }),
-      } as unknown as AccountsService,
-      {} as CategoriesService,
-      {
-        findUserData: vi.fn().mockResolvedValue(null),
-      } as unknown as UsersService,
+    const { engine, queryRunner, onProgress } = createBatchHarness(
+      save,
+      events,
     );
-    const onProgress = vi.fn().mockImplementation(async (percent: number) => {
-      events.push(`progress:${percent}`);
-    });
 
     const result = await engine.execute(
       'user-1',
       {
         format: 'csv',
-        csvData: Array.from({ length: 150 }, (_, index) => ({
-          Account: 'Everyday',
-          Date: '2024-01-01',
-          Amount: String(index + 1),
-          Description: `Transaction ${index + 1}`,
-        })),
-        fieldMappings: {
-          account: 'Account',
-          date: 'Date',
-          amount: 'Amount',
-          description: 'Description',
-          notes: '',
-          category: '',
-        },
-        accountMappings: {
-          Everyday: { id: 'account-1', name: 'Everyday', shouldCreate: false },
-        },
+        csvData: createCsvRows(150),
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
+        accountMappings: DEFAULT_ACCOUNT_MAPPINGS,
         categoryMappings: {},
       },
       onProgress,
@@ -287,6 +264,43 @@ describe('CsvImportEngine', () => {
     expect(result).toEqual({ processed: 150, failed: 0 });
     expect(events).toEqual(['save:150', 'progress:100', 'commit']);
     expect(queryRunner.rollbackTransaction).not.toHaveBeenCalled();
+    expect(queryRunner.release).toHaveBeenCalledOnce();
+  });
+
+  it('rolls back and counts all rows as failed when onProgress rejects', async () => {
+    const events: string[] = [];
+    const save = vi.fn().mockImplementation(async (entities: unknown[]) => {
+      events.push(`save:${entities.length}`);
+      return entities;
+    });
+    const { engine, queryRunner } = createBatchHarness(save, events, true);
+    const onProgress = vi.fn().mockImplementation(async (percent: number) => {
+      await Promise.resolve();
+      events.push(`progress:${percent}:fail`);
+      throw new Error('Progress callback failed');
+    });
+
+    const result = await engine.execute(
+      'user-1',
+      {
+        format: 'csv',
+        csvData: createCsvRows(150),
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
+        accountMappings: DEFAULT_ACCOUNT_MAPPINGS,
+        categoryMappings: {},
+      },
+      onProgress,
+    );
+
+    expect(result).toEqual({ processed: 0, failed: 150 });
+    expect(events).toEqual([
+      'save:150',
+      'progress:100:fail',
+      'rollback',
+      'release',
+    ]);
+    expect(queryRunner.rollbackTransaction).toHaveBeenCalledOnce();
+    expect(queryRunner.commitTransaction).not.toHaveBeenCalled();
     expect(queryRunner.release).toHaveBeenCalledOnce();
   });
 
@@ -302,48 +316,18 @@ describe('CsvImportEngine', () => {
         events.push(`save:${entities.length}:fail`);
         throw new Error('Insert failed on second batch');
       });
-    const queryRunner = {
-      connect: vi.fn(),
-      startTransaction: vi.fn(),
-      commitTransaction: vi.fn().mockImplementation(() => {
-        events.push('commit');
-      }),
-      rollbackTransaction: vi.fn().mockImplementation(() => {
-        events.push('rollback');
-      }),
-      release: vi.fn().mockImplementation(() => {
-        events.push('release');
-      }),
-      manager: { getRepository: vi.fn().mockReturnValue({ save }) },
-    };
-    const engine = new CsvImportEngine(
-      {
-        createQueryRunner: vi.fn().mockReturnValue(queryRunner),
-      } as unknown as DataSource,
-      {
-        findOneById: vi.fn().mockResolvedValue({ currency: 'EUR' }),
-        getUserAccount: vi.fn().mockResolvedValue({ id: 'account-1' }),
-      } as unknown as AccountsService,
-      {} as CategoriesService,
-      {
-        findUserData: vi.fn().mockResolvedValue(null),
-      } as unknown as UsersService,
+    const { engine, queryRunner, onProgress } = createBatchHarness(
+      save,
+      events,
+      true,
     );
-    const onProgress = vi.fn().mockImplementation(async (percent: number) => {
-      events.push(`progress:${percent}`);
-    });
 
     const result = await engine.execute(
       'user-1',
       {
         format: 'csv',
         csvData: [
-          ...Array.from({ length: 151 }, (_, index) => ({
-            Account: 'Everyday',
-            Date: '2024-01-01',
-            Amount: String(index + 1),
-            Description: `Transaction ${index + 1}`,
-          })),
+          ...createCsvRows(151),
           {
             Account: 'Everyday',
             Date: 'not-a-date',
@@ -351,17 +335,8 @@ describe('CsvImportEngine', () => {
             Description: 'Invalid row',
           },
         ],
-        fieldMappings: {
-          account: 'Account',
-          date: 'Date',
-          amount: 'Amount',
-          description: 'Description',
-          notes: '',
-          category: '',
-        },
-        accountMappings: {
-          Everyday: { id: 'account-1', name: 'Everyday', shouldCreate: false },
-        },
+        fieldMappings: DEFAULT_FIELD_MAPPINGS,
+        accountMappings: DEFAULT_ACCOUNT_MAPPINGS,
         categoryMappings: {},
       },
       onProgress,
